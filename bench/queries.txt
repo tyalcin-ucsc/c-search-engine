@@ -1,0 +1,31 @@
+# Mixed benchmark queries: single words, AND, phrases, NOT, OR
+space
+shuttle launch
+"space shuttle"
+"space shuttle" launch -russian
+encryption OR clipper chip
+"clipper chip" -nsa
+windows dos
+"windows nt" OR "windows 3.1"
+graphics card driver
+"hard drive" scsi
+hockey playoffs
+"stanley cup"
+baseball pitcher -yankees
+god religion bible
+"jesus christ"
+gun control law
+"second amendment"
+israel arab
+car engine oil
+motorcycle helmet
+"public key"
+medical doctor patient
+cancer treatment
+monitor resolution
+"x window" server
+mac apple quadra
+sale price shipping
+email address
+the
+"the quick brown fox"

@@ -1,0 +1,22 @@
+name: ci
+
+on: [push, pull_request]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        cc: [gcc, clang]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test
+        run: make CC=${{ matrix.cc }} test
+      - name: AddressSanitizer + UndefinedBehaviorSanitizer
+        run: make CC=${{ matrix.cc }} sanitize
+      - name: Valgrind (leaks and invalid memory access)
+        if: matrix.cc == 'gcc'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq valgrind
+          make clean && make test
+          valgrind --leak-check=full --error-exitcode=1 ./build/test
