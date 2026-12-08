@@ -1,8 +1,8 @@
 CC      ?= cc
 CFLAGS  ?= -std=c11 -O2 -Wall -Wextra -Wpedantic -Werror
-LDLIBS  = -lm
+LDLIBS  = -lm -pthread
 
-SRC     = src/util.c src/hashmap.c src/tokenize.c src/index.c src/store.c src/query.c
+SRC     = src/util.c src/hashmap.c src/tokenize.c src/index.c src/store.c src/query.c src/json.c src/server.c
 OBJ     = $(SRC:src/%.c=build/%.o)
 
 all: build/cse
@@ -34,3 +34,14 @@ clean:
 	rm -rf build
 
 .PHONY: all test sanitize data clean
+
+# Browser demo: the engine compiled to WebAssembly (needs Emscripten's emcc).
+WASM_SRC = src/util.c src/hashmap.c src/tokenize.c src/index.c src/store.c src/query.c src/json.c src/wasm.c
+wasm:
+	emcc -O3 -std=c11 $(WASM_SRC) -o web/cse.js \
+	  -sMODULARIZE=1 -sEXPORT_NAME=createCse -sENVIRONMENT=web \
+	  -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=64MB -sFORCE_FILESYSTEM=1 \
+	  -sEXPORTED_FUNCTIONS=_cse_load,_cse_terms,_cse_search,_cse_free \
+	  -sEXPORTED_RUNTIME_METHODS=ccall,FS,UTF8ToString
+
+.PHONY: wasm

@@ -5,6 +5,8 @@
 
 #include "hashmap.h"
 #include "index.h"
+#include "json.h"
+#include "server.h"
 #include "query.h"
 #include "store.h"
 #include "tokenize.h"
@@ -281,6 +283,44 @@ static void test_store_roundtrip(void) {
     index_free(&a);
 }
 
+static void test_json_and_http(void) {
+    char a[] = "space+shuttle%20launch%2B%22x%22", b[] = "bad%zz%4", c[] = "nul%00byte";
+    url_decode(a);
+    url_decode(b);
+    url_decode(c);
+    CHECK(strcmp(a, "space shuttle launch+\"x\"") == 0);
+    CHECK(strcmp(b, "bad%zz%4") == 0);       /* invalid escapes are kept */
+    CHECK(strcmp(c, "nul byte") == 0);       /* never decodes to a NUL */
+
+    StrBuf sb = {0};
+    sb_json_string(&sb, "say \"hi\"\n\ttab\\ \x01");
+    CHECK(strcmp(sb.s, "\"say \\\"hi\\\"\\n\\ttab\\\\ \\u0001\"") == 0);
+    free(sb.s);
+
+    Index ix;
+    build_small(&ix);
+    int status = 0;
+    char *body = handle_target(&ix, "/health", &status);
+    CHECK(status == 200 && strstr(body, "\"documents\":5") != NULL);
+    free(body);
+    body = handle_target(&ix, "/search?q=%22brown+fox%22&k=1", &status);
+    CHECK(status == 200);
+    CHECK(strstr(body, "\"total\":2") != NULL);
+    CHECK(strstr(body, "\"rank\":1") != NULL && strstr(body, "\"rank\":2") == NULL);
+    CHECK(strstr(body, "\"query\":\"\\\"brown fox\\\"\"") != NULL);
+    free(body);
+    body = handle_target(&ix, "/search?k=3", &status);
+    CHECK(status == 400);
+    free(body);
+    body = handle_target(&ix, "/search?q=brown&k=99999", &status);
+    CHECK(status == 200 && strstr(body, "\"total\":4") != NULL);
+    free(body);
+    body = handle_target(&ix, "/nope", &status);
+    CHECK(status == 404);
+    free(body);
+    index_free(&ix);
+}
+
 int main(void) {
     test_varint();
     test_hashmap();
@@ -289,6 +329,7 @@ int main(void) {
     test_queries();
     test_file_headers();
     test_store_roundtrip();
+    test_json_and_http();
     if (failures) {
         fprintf(stderr, "%d of %d checks failed\n", failures, checks);
         return 1;

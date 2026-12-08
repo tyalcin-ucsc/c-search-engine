@@ -4,6 +4,7 @@
 
 #include "index.h"
 #include "query.h"
+#include "server.h"
 #include "store.h"
 #include "util.h"
 
@@ -14,6 +15,7 @@ static void usage(void) {
             "  cse search <file.idx> <query> [-k N] print the top N results (default 10)\n"
             "  cse repl   <file.idx>               interactive search\n"
             "  cse bench  <file.idx> <queries.txt> [-r rounds]\n"
+            "  cse serve  <file.idx> [port] [threads]  JSON API: /search?q=...&k=10, /health\n"
             "\nquery syntax: words are ANDed; \"exact phrase\"; -exclude; a OR b\n");
     exit(2);
 }
@@ -150,12 +152,25 @@ static int cmd_bench(int argc, char **argv) {
     return 0;
 }
 
+static int cmd_serve(int argc, char **argv) {
+    if (argc < 3 || argc > 5) usage();
+    int port = argc >= 4 ? atoi(argv[3]) : 8080;
+    int threads = argc >= 5 ? atoi(argv[4]) : 4;
+    if (port <= 0 || port > 65535) die("invalid port");
+    Index ix;
+    load_or_die(&ix, argv[2]);
+    int rc = serve(&ix, port, threads);
+    index_free(&ix);
+    return rc;
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) usage();
     if (strcmp(argv[1], "index") == 0) return cmd_index(argc, argv);
     if (strcmp(argv[1], "search") == 0) return cmd_search(argc, argv);
     if (strcmp(argv[1], "repl") == 0) return cmd_repl(argc, argv);
     if (strcmp(argv[1], "bench") == 0) return cmd_bench(argc, argv);
+    if (strcmp(argv[1], "serve") == 0) return cmd_serve(argc, argv);
     usage();
     return 2;
 }

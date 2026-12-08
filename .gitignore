@@ -3,3 +3,6 @@ build/
 *.idx
 *.o
 .DS_Store
+web/cse.js
+web/cse.wasm
+web/news.idx

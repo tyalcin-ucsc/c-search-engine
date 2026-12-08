@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>c-search-engine · live demo</title>
+<meta name="description" content="A full-text search engine written in C, running in your browser through WebAssembly.">
+<style>
+  :root {
+    --bg: #fafaf9; --fg: #1c1917; --muted: #78716c; --line: #e7e5e4;
+    --card: #ffffff; --accent: #2563eb; --accent-soft: #eff6ff; --mark: #fef3c7;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0c0a09; --fg: #f5f5f4; --muted: #a8a29e; --line: #292524;
+      --card: #1c1917; --accent: #60a5fa; --accent-soft: #172554; --mark: #422006;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 48px 16px 64px; }
+  h1 { font-size: 28px; margin: 0 0 4px; letter-spacing: -0.02em; }
+  .sub { color: var(--muted); margin: 0 0 28px; }
+  .sub a, footer a { color: var(--accent); text-decoration: none; }
+  form { display: flex; gap: 8px; }
+  input[type=search] { flex: 1; min-width: 0; font: inherit; padding: 12px 14px; border-radius: 10px;
+         border: 1px solid var(--line); background: var(--card); color: var(--fg); }
+  input[type=search]:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  button { font: inherit; padding: 0 18px; border-radius: 10px; border: 0; cursor: pointer;
+           background: var(--accent); color: #fff; font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  .examples { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 6px; }
+  .examples button { background: var(--accent-soft); color: var(--accent); font-weight: 500;
+                     font-size: 13px; padding: 4px 10px; border-radius: 999px;
+                     font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .syntax { color: var(--muted); font-size: 13px; margin: 0 0 24px; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .92em; }
+  #status { color: var(--muted); font-size: 14px; margin: 0 0 12px; min-height: 21px; }
+  #status b { color: var(--fg); }
+  ol { list-style: none; padding: 0; margin: 0; }
+  li { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+       padding: 12px 14px; margin-bottom: 8px; }
+  .title { font-weight: 600; overflow-wrap: anywhere; }
+  .meta { display: flex; gap: 10px; flex-wrap: wrap; color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .group { background: var(--accent-soft); color: var(--accent); border-radius: 6px; padding: 0 6px; }
+  mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 1px; }
+  footer { margin-top: 40px; color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); padding-top: 16px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>c-search-engine</h1>
+  <p class="sub">A full-text search engine written in C, compiled to WebAssembly and running
+    entirely in your browser. It searches 18,846 Usenet posts from the
+    <a href="http://qwone.com/~jason/20Newsgroups/">20 Newsgroups</a> corpus with BM25 ranking.
+    <a href="https://github.com/tyalcin-ucsc/c-search-engine">Source on GitHub</a></p>
+
+  <form id="form">
+    <input id="q" type="search" placeholder="Loading index…" autocomplete="off" disabled
+           aria-label="Search query">
+    <button id="go" disabled>Search</button>
+  </form>
+  <div class="examples" id="examples"></div>
+  <p class="syntax">Words are combined with AND · <code>"exact phrase"</code> · <code>-exclude</code> · <code>a OR b</code></p>
+
+  <p id="status">Downloading the index (12.7 MB)…</p>
+  <ol id="results"></ol>
+
+  <footer>Positional inverted index · BM25 ranking · delta + varint index format ·
+    no server: every query runs on this device.</footer>
+</main>
+
+<script src="cse.js"></script>
+<script>
+  const EXAMPLES = ['"space shuttle" launch -russian', 'encryption OR "clipper chip"',
+                    '"stanley cup" playoffs', 'graphics card driver', '"public key"'];
+  const $ = (id) => document.getElementById(id);
+  let engine = null;
+
+  const escapeHtml = (s) => s.replace(/[&<>"']/g, (c) =>
+    ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+
+  // Words to highlight in titles: everything not excluded, without operators.
+  function highlightWords(query) {
+    return query.replace(/-"[^"]*"|-\S+/g, ' ').replace(/\bOR\b/g, ' ')
+      .toLowerCase().match(/[a-z0-9]+/g) || [];
+  }
+
+  function highlight(title, words) {
+    let html = escapeHtml(title);
+    for (const w of new Set(words)) {
+      if (w.length < 2) continue;
+      html = html.replace(new RegExp(`\\b(${w})\\b`, 'gi'), '<mark>$1</mark>');
+    }
+    return html;
+  }
+
+  function runSearch(query) {
+    if (!engine || !query.trim()) return;
+    const ptr = engine.ccall('cse_search', 'number', ['string', 'number'], [query, 10]);
+    const data = JSON.parse(engine.UTF8ToString(ptr));
+    engine.ccall('cse_free', null, ['number'], [ptr]);
+
+    $('status').innerHTML = `<b>${data.total.toLocaleString()}</b> matching posts · ` +
+      `ranked in <b>${data.ms < 0.01 ? '<0.01' : data.ms.toFixed(2)} ms</b> in your browser`;
+    const words = highlightWords(query);
+    $('results').innerHTML = data.results.map((r) => {
+      const parts = r.path.split('/');
+      const group = parts[parts.length - 2] || '';
+      return `<li><div class="title">${highlight(r.title || '(no subject)', words)}</div>
+        <div class="meta"><span class="group">${escapeHtml(group)}</span>
+        <span>score ${r.score.toFixed(2)}</span><span>post ${escapeHtml(parts[parts.length - 1])}</span></div></li>`;
+    }).join('');
+    history.replaceState(null, '', '?q=' + encodeURIComponent(query));
+  }
+
+  $('form').addEventListener('submit', (e) => { e.preventDefault(); runSearch($('q').value); });
+  $('examples').innerHTML = EXAMPLES.map((q) => `<button type="button">${escapeHtml(q)}</button>`).join('');
+  $('examples').addEventListener('click', (e) => {
+    if (e.target.tagName !== 'BUTTON') return;
+    $('q').value = e.target.textContent;
+    runSearch($('q').value);
+  });
+
+  (async () => {
+    try {
+      const [mod, buf] = await Promise.all([
+        createCse(),
+        fetch('news.idx').then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }),
+      ]);
+      mod.FS.writeFile('/news.idx', new Uint8Array(buf));
+      const t0 = performance.now();
+      const docs = mod.ccall('cse_load', 'number', ['string'], ['/news.idx']);
+      if (docs < 0) throw new Error('invalid index');
+      engine = mod;
+      const terms = mod.ccall('cse_terms', 'number', [], []);
+      $('status').innerHTML = `Index ready: <b>${docs.toLocaleString()}</b> posts, ` +
+        `<b>${terms.toLocaleString()}</b> unique words, loaded in ${Math.round(performance.now() - t0)} ms.`;
+      $('q').disabled = false;
+      $('go').disabled = false;
+      $('q').placeholder = 'Search Usenet posts…';
+      const initial = new URLSearchParams(location.search).get('q');
+      if (initial) { $('q').value = initial; runSearch(initial); }
+      $('q').focus();
+    } catch (err) {
+      $('status').textContent = 'Could not load the search index: ' + err.message;
+    }
+  })();
+</script>
+</body>
+</html>

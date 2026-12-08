@@ -20,3 +20,17 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq valgrind
           make clean && make test
           valgrind --leak-check=full --error-exitcode=1 ./build/test
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image (compiles the engine and indexes the corpus)
+        run: docker build -t c-search-engine .
+      - name: Smoke-test the HTTP API in the container
+        run: |
+          docker run -d --name cse -p 8080:8080 c-search-engine
+          for i in $(seq 1 30); do curl -sf localhost:8080/health && break; sleep 1; done
+          curl -sf localhost:8080/health | grep -q '"documents":18846'
+          curl -sf 'localhost:8080/search?q=%22space+shuttle%22&k=3' | tee /dev/stderr | grep -q '"rank":1'
+          docker image ls c-search-engine

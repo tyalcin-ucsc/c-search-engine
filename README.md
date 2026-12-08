@@ -5,6 +5,10 @@ standard library and POSIX. It builds a positional inverted index over a folder 
 files, ranks results with BM25, supports exact-phrase, AND, OR and NOT queries, and saves the
 index to a compact binary file that loads in milliseconds.
 
+**Live demo:** https://tyalcin-ucsc.github.io/c-search-engine/ — the same C code compiled to
+WebAssembly, searching 18,846 posts entirely in your browser. It also runs as a multithreaded
+HTTP/JSON service, packaged with Docker.
+
 ```
 $ ./build/cse search build/news.idx '"space shuttle" launch -russian' -k 3
 24 matching documents (0.02 ms)
@@ -26,6 +30,7 @@ posts, 35.9 MB of text. Apple M-series laptop, `-O2`, median of three runs.
 | Query latency (30 mixed queries × 50 rounds) | median 6 µs, p99 0.07 ms, max 0.1 ms |
 | Peak memory while building | 108 MB |
 | Memory errors / leaks | 0 (AddressSanitizer, UBSan, Valgrind, macOS `leaks`) |
+| HTTP API throughput | 27,000 requests/s at 16 concurrent clients, p99 ≤ 1 ms, 0 failed (ApacheBench, 20,000 requests, 4 worker threads, localhost) |
 
 Reproduce with `make data && make && ./build/cse index data/20news build/news.idx && ./build/cse bench build/news.idx bench/queries.txt`.
 
@@ -70,16 +75,52 @@ files ──► tokenizer ──► inverted index (hash map: term → positiona
   The loader validates every length, id and varint and rejects a truncated or corrupted file
   instead of reading past the buffer (the tests cut the file at every byte offset to check this).
 
+## HTTP API
+
+```
+./build/cse serve build/news.idx 8080 4      # port, worker threads
+curl 'localhost:8080/search?q=%22space+shuttle%22+launch&k=3'
+curl 'localhost:8080/health'
+```
+
+```json
+{"query":"\"space shuttle\" launch","total":60,"ms":0.041,"results":[
+  {"rank":1,"score":21.714,"title":"Re: Single Launch Space Station","path":"…/sci.space/61525"}, …]}
+```
+
+The server (`src/server.c`) uses POSIX sockets and a fixed pool of worker threads that all
+`accept()` on one listening socket. The index is read-only after loading, so the threads share
+it without locks. Requests are size-limited, time out after 5 s, and `k` is clamped to 100.
+
+## Docker
+
+```
+docker build -t c-search-engine .   # compiles the engine and builds the index inside the image
+docker run -p 8080:8080 c-search-engine
+```
+
+A two-stage build: the first stage compiles and indexes the corpus, the runtime image holds only
+the binary and the index file and runs as an unprivileged user. CI builds the image and checks
+the API inside the running container on every push.
+
+## WebAssembly demo
+
+`make wasm` compiles the engine with Emscripten (`src/wasm.c` exposes load and search to
+JavaScript). The page in `web/` downloads the index file, writes it into Emscripten's in-memory
+file system and calls the C search function for every query. A GitHub Actions workflow builds
+the index and the WebAssembly module and publishes the page to GitHub Pages.
+
 ## Build and test
 
 ```
 make            # builds ./build/cse
-make test       # unit tests: varints, hash map, tokenizer, set ops, queries, BM25, storage
+make test       # unit tests: varints, hash map, tokenizer, set ops, queries, BM25, storage, HTTP
 make sanitize   # the same tests with AddressSanitizer + UndefinedBehaviorSanitizer
 make data       # downloads the 20 Newsgroups corpus into data/
 ```
 
-CI runs the tests with gcc and clang, under the sanitizers, and under Valgrind.
+CI runs the tests with gcc and clang, under the sanitizers and under Valgrind, and builds and
+smoke-tests the Docker image.
 
 ## Usage
 
@@ -88,6 +129,7 @@ cse index  <dir> <out.idx>              build an index from every file under dir
 cse search <file.idx> <query> [-k N]    print the top N results (default 10)
 cse repl   <file.idx>                   interactive search
 cse bench  <file.idx> <queries.txt>     query latency statistics
+cse serve  <file.idx> [port] [threads]  HTTP/JSON API
 ```
 
 Files with a Usenet/e-mail header block are recognized: the `Subject:` line becomes the result
